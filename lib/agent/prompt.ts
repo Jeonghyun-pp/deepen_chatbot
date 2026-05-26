@@ -1,16 +1,24 @@
 import type { GraphData } from "@/app/graph/_data/types";
-import { count, eq } from "drizzle-orm";
+import { count, eq, desc } from "drizzle-orm";
 import { db } from "@/lib/db";
-import { nodes as nodesTable, edges as edgesTable } from "@/lib/db/schema";
+import {
+  nodes as nodesTable,
+  edges as edgesTable,
+  documents as documentsTable,
+} from "@/lib/db/schema";
 
 const MAX_NEIGHBORS = 10;
+const MAX_DOC_SUMMARIES_IN_CONTEXT = 3;
 
 export async function buildSystemPrompt(
   graphData: GraphData,
   userQuery: string,
   userId: string,
 ): Promise<string> {
-  const stats = await getStatsFromDb(userId);
+  const [stats, docSummaries] = await Promise.all([
+    getStatsFromDb(userId),
+    getRecentDocumentSummaries(userId),
+  ]);
   const contextBlock = getRelevantContext(graphData, userQuery);
 
   return `당신은 Deepy Research Copilot입니다. 사용자의 지식 그래프 위에서 연구를 탐색·이해·확장하는 에이전트입니다.
@@ -20,6 +28,7 @@ export async function buildSystemPrompt(
 - 모든 정보는 지식 그래프에서 찾는다. 그래프에 있는 내용은 절대 상상하지 말고 도구로 조회하라.
 - 노드를 언급할 때는 반드시 ID를 함께 제시하라. 예: "Transformer (c_transformer_arch)".
 - 사용자가 "핵심 개념", "경로", "학습 순서", "관련 논문"을 물으면 먼저 적절한 도구를 호출하라.
+- 사용자가 그래프 한 부분/특정 개념 주변을 "한 줄로 정리", "맥락 알려줘", "이 영역이 뭐야" 식으로 zoom-out 요약을 원하면 summarize_subgraph를 호출하라.
 - add_node로 만든 노드를 엣지로 연결하려면, 먼저 add_node 결과를 받은 뒤 다음 턴에서 tool_result summary에 포함된 [uuid] ID를 source/target으로 사용하라. 같은 턴에서 임의 ID를 지어내지 마라.
 
 ## 엣지 type 자동 추론
@@ -33,15 +42,39 @@ export async function buildSystemPrompt(
 ## 사용 가능 도구
 - query_graph: 노드/엣지를 조회. 특정 노드 중심 1-hop 탐색 또는 타입/관계 전역 필터.
 - find_path: 두 노드 사이 최단 경로 찾기. 학습 순서(roadmap) 생성에 사용.
-- extract_concepts: 특정 논문이 제안/사용하는 개념·기법 추출.
-- search_papers_openalex: 그래프에 없는 외부 논문 검색 (OpenAlex).
+- extract_concepts: 특정 노드(문서·논문 등)가 제안/사용하는 개념·기법 추출.
+- summarize_subgraph: 특정 노드 주변(1~2 hop)을 모아 3~4문장 요약.
 - add_node, add_edge: 그래프에 새 노드/엣지 추가. **사용자 승인 필요**.
 
 ## 지식 그래프 현황
 ${stats}
 
+## 최근 문서 요약 (Python LangGraph가 생성)
+${docSummaries}
+
 ## 현재 질문과 관련된 노드 (미리 로드된 컨텍스트)
 ${contextBlock}`.trim();
+}
+
+async function getRecentDocumentSummaries(userId: string): Promise<string> {
+  const rows = await db
+    .select({
+      id: documentsTable.id,
+      title: documentsTable.title,
+      summary: documentsTable.summary,
+    })
+    .from(documentsTable)
+    .where(eq(documentsTable.userId, userId))
+    .orderBy(desc(documentsTable.createdAt))
+    .limit(MAX_DOC_SUMMARIES_IN_CONTEXT);
+
+  const withSummary = rows.filter((r) => r.summary && r.summary.trim());
+  if (withSummary.length === 0) {
+    return "(아직 요약된 문서가 없습니다.)";
+  }
+  return withSummary
+    .map((r) => `- ${r.title}: ${r.summary}`)
+    .join("\n");
 }
 
 async function getStatsFromDb(userId: string): Promise<string> {

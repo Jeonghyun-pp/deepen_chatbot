@@ -16,7 +16,7 @@ export const GET = withAuth<{ id: string }>(
     const { id: nodeId } = params
 
     const [owned] = await db
-      .select({ id: nodes.id })
+      .select({ id: nodes.id, label: nodes.label, tldr: nodes.tldr })
       .from(nodes)
       .where(and(eq(nodes.id, nodeId), eq(nodes.userId, user.id)))
       .limit(1)
@@ -31,7 +31,9 @@ export const GET = withAuth<{ id: string }>(
           eq(chunkNodeMappings.userId, user.id),
         ),
       )
-    if (mappings.length === 0) return Response.json({ sources: [] })
+    if (mappings.length === 0) {
+      return Response.json({ node: { label: owned.label }, sources: [] })
+    }
 
     const chunkIds = mappings.map((m) => m.chunkId)
     const rows = await db
@@ -54,6 +56,9 @@ export const GET = withAuth<{ id: string }>(
         a.documentId.localeCompare(b.documentId) || a.ordinal - b.ordinal,
     )
 
-    return Response.json({ sources: rows })
+    return Response.json({
+      node: { label: owned.label, tldr: owned.tldr },
+      sources: rows,
+    })
   },
 )
