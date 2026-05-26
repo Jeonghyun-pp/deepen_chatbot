@@ -15,17 +15,8 @@ export function useInitialGraph() {
     let cancelled = false
     ;(async () => {
       try {
-        const res = await fetch("/api/graph/current", {
-          credentials: "include",
-        })
-        if (!res.ok) {
-          if (res.status === 401) {
-            window.location.href =
-              "/login?redirect=" + encodeURIComponent(window.location.pathname)
-            return
-          }
-          throw new Error(`HTTP ${res.status}`)
-        }
+        const res = await fetch("/api/graph/current")
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const raw = await res.json()
         if (cancelled) return
         setData(apiResponseToGraphData(raw))

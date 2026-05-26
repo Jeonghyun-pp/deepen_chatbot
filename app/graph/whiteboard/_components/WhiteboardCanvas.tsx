@@ -124,6 +124,7 @@ export default function WhiteboardCanvas() {
   const sections = useWhiteboardStore((s) => s.sections);
   const addSection = useWhiteboardStore((s) => s.addSection);
   const updateSection = useWhiteboardStore((s) => s.updateSection);
+  const assignNodeToSection = useWhiteboardStore((s) => s.assignNodeToSection);
 
   // 뷰 모드 / 번들링 토글
   const [viewMode, setViewMode] = useState<ViewMode>("normal");
@@ -525,8 +526,22 @@ export default function WhiteboardCanvas() {
         return;
       }
       setPosition(node.id, { x: node.position.x, y: node.position.y });
+
+      // C1: 카드 드래그 자동 편입 — 카드 좌상단이 section bounds 안에 들어오면
+      // 해당 section.nodeIds에 추가. 빠져나가는 자동 제거는 하지 않는다
+      // (사용자가 카드를 잠깐 옆으로 빼는 동작과 헷갈리기 때문). 명시적 제거는 메뉴로.
+      const cardX = node.position.x;
+      const cardY = node.position.y;
+      const hit = sections.find((sec) => {
+        const b = sec.bounds;
+        if (!b) return false;
+        return cardX >= b.x && cardX < b.x + b.w && cardY >= b.y && cardY < b.y + b.h;
+      });
+      if (hit && !hit.nodeIds.includes(node.id)) {
+        assignNodeToSection(node.id, hit.id);
+      }
     },
-    [viewMode, sections, positions, setPosition, setPositions, updateSection],
+    [viewMode, sections, positions, setPosition, setPositions, updateSection, assignNodeToSection],
   );
 
   const handleInit = useCallback(

@@ -1,5 +1,5 @@
 {
-  "name": "deepy-prototype",
+  "name": "knowledge-graph-chatbot",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -7,7 +7,6 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "verify": "tsx scripts/verify-connection.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx scripts/migrate.ts",
     "db:studio": "drizzle-kit studio"
@@ -15,7 +14,6 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^0.82.0",
     "@dagrejs/dagre": "^3.0.0",
-    "@supabase/ssr": "^0.10.2",
     "@supabase/supabase-js": "^2.103.3",
     "@xyflow/react": "^12.10.2",
     "drizzle-orm": "^0.45.2",

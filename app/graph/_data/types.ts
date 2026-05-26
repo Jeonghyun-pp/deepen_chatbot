@@ -28,7 +28,8 @@ export interface GraphNode {
   // Whiteboard(React Flow) 뷰 전용 필드. reagraph는 무시.
   whiteboardPos?: { x: number; y: number };
   whiteboardExpanded?: boolean;
-  // 소속 Section id. Whiteboard에서 그룹 박스 안에 배치될 때 사용.
+  // @deprecated A4 — 멤버십은 Section.nodeIds가 단일 소스. 이 필드는 read-only로만
+  // 살아 있고 아무도 쓰지 않는다. Phase 9 마이그레이션 시 제거 예정.
   sectionId?: string;
 }
 

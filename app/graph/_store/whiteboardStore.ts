@@ -1,6 +1,26 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import type { Section } from "../_data/types";
+import type { Roadmap, Section } from "../_data/types";
+import { useGraphStore } from "./graphStore";
+
+// Section ↔ Roadmap.sectionIds 양방향 동기화 헬퍼.
+// 두 store가 분리되어 있어 wrapper로 묶는다. Section.roadmapId가 source-of-truth,
+// Roadmap.sectionIds는 거기서 derive — 매번 전체 재계산하므로 정합성 보장.
+function syncRoadmapSectionIds(sections: Section[]) {
+  const byRoadmap = new Map<string, string[]>();
+  for (const sec of sections) {
+    const arr = byRoadmap.get(sec.roadmapId) ?? [];
+    arr.push(sec.id);
+    byRoadmap.set(sec.roadmapId, arr);
+  }
+  const graph = useGraphStore.getState();
+  const nextRoadmaps: Roadmap[] = graph.roadmaps.map((rm) => ({
+    ...rm,
+    sectionIds: byRoadmap.get(rm.id) ?? [],
+  }));
+  // Roadmap 데이터를 직접 갱신할 setter가 없어 store.setState 사용.
+  useGraphStore.setState({ roadmaps: nextRoadmaps });
+}
 
 // Whiteboard 전용 상태. reagraph는 사용하지 않음.
 // Phase 1에서 공통 store로 확장 예정 (nodes/edges/selection/roadmap 등 이관).
@@ -53,17 +73,28 @@ export const useWhiteboardStore = create<WhiteboardState>()(
         set((s) => ({ expanded: { ...s.expanded, [nodeId]: value } })),
 
       addSection: (section) =>
-        set((s) => ({ sections: [...s.sections, section] })),
+        set((s) => {
+          const next = [...s.sections, section];
+          syncRoadmapSectionIds(next);
+          return { sections: next };
+        }),
 
       updateSection: (id, patch) =>
-        set((s) => ({
-          sections: s.sections.map((sec) =>
+        set((s) => {
+          const next = s.sections.map((sec) =>
             sec.id === id ? { ...sec, ...patch } : sec,
-          ),
-        })),
+          );
+          // patch에 roadmapId 변경이 있을 수 있어 항상 sync.
+          syncRoadmapSectionIds(next);
+          return { sections: next };
+        }),
 
       removeSection: (id) =>
-        set((s) => ({ sections: s.sections.filter((sec) => sec.id !== id) })),
+        set((s) => {
+          const next = s.sections.filter((sec) => sec.id !== id);
+          syncRoadmapSectionIds(next);
+          return { sections: next };
+        }),
 
       assignNodeToSection: (nodeId, sectionId) =>
         set((s) => ({

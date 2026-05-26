@@ -10,8 +10,8 @@ const nunito = Nunito({
 });
 
 export const metadata: Metadata = {
-  title: "Deepen — 논문, 이제 깊이 있게",
-  description: "키워드 하나로 시작하는 논문 탐험. 베타 테스터 모집 중.",
+  title: "Knowledge Graph Chatbot",
+  description: "PDF를 업로드하면 지식 그래프로 만들어주고, 그래프 위에서 대화하는 에이전트.",
 };
 
 export default function RootLayout({

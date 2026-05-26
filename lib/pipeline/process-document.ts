@@ -40,7 +40,7 @@ export interface ProcessResult {
 
 async function setStatus(
   documentId: string,
-  status: "parsing" | "extracting" | "ready" | "failed",
+  status: "parsing" | "extracting" | "judging" | "ready" | "failed",
   errorMessage?: string
 ) {
   await db
@@ -137,7 +137,19 @@ export async function processDocument(
     //    prerequisite/contains 로 이미 연결된 쌍은 중복 생성 안 함.
     await insertCooccurrenceEdges(userId, documentId)
 
-    await setStatus(documentId, "ready")
+    // 8) Python LangGraph (Judge / Revise / Summarize) 핸드오프.
+    //    PY_PIPELINE_URL 미설정 또는 호출 실패 시 곧바로 ready로 fallback.
+    //    Python이 정상 수락하면 자기가 끝났을 때 status=ready로 설정.
+    await setStatus(documentId, "judging")
+    const handoff = await callPythonPostprocess(documentId)
+    if (!handoff.ok) {
+      await setStatus(documentId, "ready")
+      if (handoff.reason) {
+        console.warn(
+          `[processDocument] ${documentId} ready without python postprocess: ${handoff.reason}`,
+        )
+      }
+    }
 
     return {
       documentId,
@@ -152,6 +164,65 @@ export async function processDocument(
     await setStatus(documentId, "failed", msg).catch(() => {})
     return null
   }
+}
+
+/**
+ * Python LangGraph 서비스 (deepen-py) 핸드오프.
+ *
+ * 동작:
+ *   - PY_PIPELINE_URL 미설정 → 즉시 unset 사유로 실패 반환 (dev fallback).
+ *   - 그렇지 않으면 fetch + 재시도 (총 3회, 지수 백오프, 첫 시도 짧고 이후 길게).
+ *     첫 시도가 짧은 이유: 정상 가동 중이면 fire-and-forget 202가 거의 즉시.
+ *     이후 시도가 긴 이유: Cloud Run cold start은 ~10s 이상 걸릴 수 있음.
+ *   - 4xx는 클라이언트 요청 자체 문제 → 재시도 무의미하므로 즉시 중단.
+ *   - 5xx / 네트워크 에러는 재시도.
+ *
+ * 정상 수락(2xx) 시 Python이 자기 흐름 끝나면 status=ready 설정.
+ * 실패 시 호출부가 ready로 fallback (Python 후처리 없이 1차 추출 결과만).
+ */
+const PY_HANDOFF_TIMEOUTS_MS = [5000, 15000, 15000] as const
+const PY_HANDOFF_BACKOFF_MS = [0, 500, 1500] as const
+
+export type HandoffResult = { ok: true } | { ok: false; reason: string }
+
+async function callPythonPostprocess(documentId: string): Promise<HandoffResult> {
+  const url = process.env.PY_PIPELINE_URL
+  if (!url) return { ok: false, reason: "PY_PIPELINE_URL not set" }
+  const endpoint = `${url.replace(/\/$/, "")}/pipeline/postprocess`
+
+  let lastError = "unknown"
+  for (let attempt = 0; attempt < PY_HANDOFF_TIMEOUTS_MS.length; attempt++) {
+    if (PY_HANDOFF_BACKOFF_MS[attempt] > 0) {
+      await new Promise((r) => setTimeout(r, PY_HANDOFF_BACKOFF_MS[attempt]))
+    }
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // 추적용 — Python 로그에서 어느 attempt인지 분간 가능.
+          "x-request-id": `doc-${documentId}-${attempt + 1}`,
+        },
+        body: JSON.stringify({ document_id: documentId }),
+        signal: AbortSignal.timeout(PY_HANDOFF_TIMEOUTS_MS[attempt]),
+      })
+      if (res.ok) return { ok: true }
+      lastError = `HTTP ${res.status}`
+      // 4xx는 재시도 무의미 — 입력이나 인증 문제.
+      if (res.status >= 400 && res.status < 500) {
+        console.warn(
+          `[processDocument] python postprocess ${lastError} (no retry) for ${documentId}`,
+        )
+        return { ok: false, reason: lastError }
+      }
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e)
+    }
+  }
+  console.warn(
+    `[processDocument] python postprocess gave up after ${PY_HANDOFF_TIMEOUTS_MS.length} attempts for ${documentId}: ${lastError}`,
+  )
+  return { ok: false, reason: lastError }
 }
 
 async function insertChunks(
