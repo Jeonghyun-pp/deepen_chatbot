@@ -48,6 +48,8 @@ export const documentStatusEnum = pgEnum("document_status", [
   "uploaded",
   "parsing",
   "extracting",
+  "judging",
+  "summarizing",
   "ready",
   "failed",
 ])
@@ -111,6 +113,8 @@ export const documents = pgTable(
     pageCount: integer("page_count"),
     status: documentStatusEnum("status").notNull().default("uploaded"),
     errorMessage: text("error_message"),
+    // Python post-processing이 채워넣는 문서 전체 요약
+    summary: text("summary"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -166,6 +170,13 @@ export const nodes = pgTable(
     content: text("content").notNull().default(""),
     tldr: text("tldr"),
     meta: jsonb("meta").$type<Record<string, unknown>>(),
+    // Python Judge agent의 판정 audit — { decision, confidence, reason, revised? }
+    judgeVerdict: jsonb("judge_verdict").$type<{
+      decision: "drop" | "revise" | "keep"
+      confidence: number
+      reason: string
+      revised?: boolean
+    }>(),
     // Whiteboard 뷰 전용 좌표 — reagraph 뷰는 무시
     whiteboardPos: jsonb("whiteboard_pos").$type<{ x: number; y: number }>(),
     sectionId: text("section_id"),
@@ -239,6 +250,27 @@ export const chunkNodeMappings = pgTable(
 )
 
 // ============================================================
+// pending_approvals — 에이전트 HITL 승인 큐 (prod-safe, 다중 인스턴스 호환)
+//
+// in-memory Map은 serverless 환경에서 인스턴스 간 공유 불가 → DB로 이전.
+// runner 인스턴스가 wait()으로 행을 INSERT 후 polling, 별 인스턴스가
+// resolve()로 decisions를 UPDATE → wait 쪽 polling이 잡아냄.
+// ============================================================
+
+export const pendingApprovals = pgTable(
+  "pending_approvals",
+  {
+    sessionId: text("session_id").primaryKey(),
+    decisions: jsonb("decisions").$type<Record<string, boolean>>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("pending_approvals_expires_idx").on(t.expiresAt)]
+)
+
+// ============================================================
 // token_usage — LLM 호출 토큰/비용 로깅 (per-user cap 감시용)
 // ============================================================
 
@@ -267,6 +299,24 @@ export const tokenUsage = pgTable(
 )
 
 // ============================================================
+// eval_runs — Python eval harness 결과 로깅 (admin-only, Week 4)
+// ============================================================
+
+export const evalRuns = pgTable("eval_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  suite: text("suite").notNull(), // 'extraction' | 'agent' | ...
+  fixture: text("fixture").notNull(), // ground-truth set 식별자
+  precisionScore: real("precision_score"),
+  recallScore: real("recall_score"),
+  hallucRate: real("halluc_rate"),
+  dedupColl: real("dedup_coll"),
+  meta: jsonb("meta").$type<Record<string, unknown>>(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+})
+
+// ============================================================
 // 타입 export — API 레이어에서 재사용
 // ============================================================
 
@@ -278,6 +328,7 @@ export type Node = typeof nodes.$inferSelect
 export type Edge = typeof edges.$inferSelect
 export type ChunkNodeMapping = typeof chunkNodeMappings.$inferSelect
 export type TokenUsage = typeof tokenUsage.$inferSelect
+export type EvalRun = typeof evalRuns.$inferSelect
 
 export type NewDocument = typeof documents.$inferInsert
 export type NewNode = typeof nodes.$inferInsert

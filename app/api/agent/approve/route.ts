@@ -17,6 +17,6 @@ export async function POST(req: Request) {
     return Response.json({ ok: false, error: "invalid body" }, { status: 400 });
   }
 
-  const ok = resolveApproval(sessionId, decisions);
+  const ok = await resolveApproval(sessionId, decisions);
   return Response.json({ ok });
 }
