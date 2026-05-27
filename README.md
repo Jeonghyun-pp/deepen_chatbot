@@ -117,16 +117,6 @@ npm run dev                     # localhost:3000
 2. `ready` 되면 `/graph`로 이동 → 노드 클릭 시 출처 chunk 확인
 3. 챗봇에 "X라는 개념을 추가해줘" → ApprovalCard 뜸 → 승인 시 노드 추가
 
-## 면접 어필 포인트
-
-- **Tool-use loop를 직접 구현** — LangChain 안 쓴 이유: HITL approval을 끼우려면 framework 추상화가 방해됨. 5-step iteration + 자동/수동 분리 + 거부 시 대안 유도까지 직접 컨트롤.
-- **HITL을 어댑터 패턴으로** — InMemory(로컬) / Postgres(prod) 두 어댑터. serverless 다중 인스턴스에서도 동작.
-- **출처 추적 + label highlight** — 그냥 "chunk 보여주기"가 아니라 노드 라벨 토큰을 chunk 텍스트에서 `<mark>` 처리. 환각 의심 시 사용자가 즉시 확인 가능.
-- **두 가지 LLM 트랙 분리** — 1차 추출(in-app)은 빠른 응답 우선, 후처리(deepen-py)는 품질 우선. 파이프라인 부담 분산.
-- **Cold-start 대응 retry** — `process-document.ts`의 deepen-py 핸드오프는 3회 재시도 + 지수 backoff (5s/15s/15s, 500ms/1500ms 간격). 4xx는 즉시 중단, 5xx/네트워크 에러만 재시도. 실패해도 `status=ready`로 graceful degrade.
-- **Section/Roadmap 양방향 동기화** — Section.roadmapId를 source-of-truth로 두고 Roadmap.sectionIds는 wrapper에서 derive. 두 store 분리에도 정합성 깨지지 않음.
-- **Next.js 16 + React 19** — async `params` Promise, `after()` API로 fire-and-forget 백그라운드 작업, Realtime + 적응형 폴링 fallback.
-
 ## 관련 레포
 
 [deepen-py](../deepen-py) — Judge/Revise/Summarize/Eval 후처리. 이 레포의 `/api/documents/upload` → `process-document.ts` 끝에 fire-and-forget 호출.
